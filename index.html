@@ -100,7 +100,7 @@ const newK = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789', r = crypto.get
 let K = cleanK(new URLSearchParams(location.search).get('k')) || cleanK(store('k')) || newK();
 // The iPad only runs r.js if it is byte-for-byte the reviewed version (hash below). If anyone changed the file
 // on GitHub, the browser would refuse to run it. Changing r.js means updating this hash and re-copying the bookmarklet.
-const R_SRI = 'sha384-2ahbDlLmtCDb+NhlWRtQd6DWb4dCk4VnHPndp7NKBcXGxXwvAtIVMs2vCeDPLKYQ';
+const R_SRI = 'sha384-6h9BRuZqGBj+CyFJzZnumAD2E7AJux+aUIEClFjHgv2Yqs1je0nU5dEdfS1TZdqR';
 const bookmarklet = () => `javascript:(function(){window.__MR_K='${K}';var s=document.createElement('script');s.src='${BASE}r.js';s.integrity='${R_SRI}';s.crossOrigin='anonymous';document.body.appendChild(s)})()`;
 const applyK = () => {
   store('k', K);

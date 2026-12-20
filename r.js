@@ -86,10 +86,30 @@ requestAnimationFrame(tick);
 var NEXT = /(next|ถัดไป|ต่อไป|ตอนต่อ|下一|다음|›|»|→|>>)/i;
 var PREV = /(prev|previous|ก่อนหน้า|ย้อนกลับ|ตอนก่อน|上一|이전|‹|«|←|<<)/i;
 var CHAP = /(chapter|chap|ch[-_.]?\d|ep(isode)?[-_.]?\d|ตอน)/i;
+// Reader themes like MangaReader (mangakimi and many Thai sites) keep the real chapter links in page data:
+// ts_reader.run({"prevUrl":"…","nextUrl":"…"}), and their buttons are only "#/next/". Only same-site http(s) links are used.
+function dataUrl(w, d, dir) {
+  var key = dir === 'next' ? 'nextUrl' : 'prevUrl', v = null;
+  try { var p = w.ts_reader && w.ts_reader.params; if (p && typeof p[key] === 'string') v = p[key]; } catch (e) {}
+  if (v === null) {
+    var rx = new RegExp('"' + key + '"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"'), ss = d.querySelectorAll('script:not([src])');
+    for (var i = 0; i < ss.length; i++) {
+      var m = ss[i].textContent.match(rx);
+      if (m) { try { v = JSON.parse('"' + m[1] + '"'); } catch (e) {} break; }
+    }
+  }
+  if (v === null) return null;          // no such data on this site
+  if (!v) return '';                    // the site says there is no next/previous chapter
+  try { var u = new URL(v, d.URL); if (/^https?:$/.test(u.protocol) && u.origin === w.location.origin) return u.href; } catch (e) {}
+  return null;
+}
 function findTarget(dir) {
   var w = win(), d = w.document, here = w.location.href.split('#')[0];
   var sameUrl = function (u) { return u.split('#')[0] === here; };
   var re = dir === 'next' ? NEXT : PREV, other = dir === 'next' ? PREV : NEXT;
+  var du = dataUrl(w, d, dir);
+  if (du === '') return null;
+  if (du && !sameUrl(du)) return { url: du };
   var rel = d.querySelector(dir === 'next' ? 'a[rel~="next"][href],link[rel~="next"][href]' : 'a[rel~="prev"][href],link[rel~="prev"][href]');
   if (rel && !sameUrl(rel.href)) return { url: rel.href };
   var els = d.querySelectorAll('a[href],button,[role="button"]'), best = null, bestScore = 0;
