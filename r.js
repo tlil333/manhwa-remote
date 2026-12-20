@@ -19,7 +19,8 @@ toastEl.setAttribute('style', 'position:fixed;left:50%;top:40%;transform:transla
   'font:700 22px/1.3 -apple-system,system-ui,sans-serif;color:#fff;background:rgba(17,19,23,.9);padding:14px 22px;' +
   'border-radius:16px;opacity:0;transition:opacity .4s;pointer-events:none;text-align:center;max-width:80vw');
 var dimTimer = 0;
-document.body.appendChild(badge); document.body.appendChild(toastEl);
+// outside <body>, so zooming the page (which scales <body>) never scales or moves them
+document.documentElement.appendChild(badge); document.documentElement.appendChild(toastEl);
 function setBadge(txt, keep) {
   badge.textContent = txt; badge.style.opacity = '1';
   clearTimeout(dimTimer);
@@ -62,18 +63,57 @@ function tgt() {
     target = findScroller(); targetDoc = d;
     // sites with "scroll-behavior: smooth" restart their animation on every tiny step and barely move
     try { target.style.setProperty('scroll-behavior', 'auto', 'important'); d.documentElement.style.setProperty('scroll-behavior', 'auto', 'important'); } catch (e) {}
+    if (zoom !== 1) setZoom(zoom, zoom);   // a new chapter keeps the zoom level
   }
   return target;
 }
 
+// ---------- zoom (pinch on the phone): scale the content from its top-left corner ----------
+// The scaled content still scrolls normally; two-finger drags on the phone move it sideways.
+var zoom = 1, zoomPend = 1, zoomEls = [];
+try { var zs = +localStorage.getItem('__mr_zoom'); if (zs >= 1 && zs <= 4) zoom = zs; } catch (e) {}
+function zoomTargets(t) {
+  var d = t.ownerDocument;
+  if (t === (d.scrollingElement || d.documentElement) || t === d.body || t === d.documentElement) return d.body ? [d.body] : [];
+  return Array.prototype.slice.call(t.children);
+}
+function setZoom(z, z0) {
+  var t = target, els = zoomTargets(t), i;
+  var cw = t.clientWidth, ch = t.clientHeight;
+  var cx = (t.scrollLeft + cw / 2) / z0, cy = (t.scrollTop + ch / 2) / z0;   // the point at the middle of the screen
+  for (i = 0; i < zoomEls.length; i++) if (els.indexOf(zoomEls[i]) < 0) { zoomEls[i].style.removeProperty('transform'); zoomEls[i].style.removeProperty('transform-origin'); }
+  for (i = 0; i < els.length; i++) {
+    if (z === 1) { els[i].style.removeProperty('transform'); els[i].style.removeProperty('transform-origin'); }
+    else { els[i].style.setProperty('transform-origin', '0 0', 'important'); els[i].style.setProperty('transform', 'scale(' + z + ')', 'important'); }
+  }
+  zoomEls = els;
+  t.scrollLeft = Math.max(0, cx * z - cw / 2);   // keep that same point in the middle
+  t.scrollTop = Math.max(0, cy * z - ch / 2);
+}
+function zoomStep() {
+  var z = Math.max(1, Math.min(4, zoom * zoomPend)); zoomPend = 1;
+  if (z < 1.04) z = 1;                              // pinched back out: exactly normal size
+  if (Math.abs(z - zoom) < 0.001) return;
+  tgt(); setZoom(z, zoom); zoom = z;
+  try { localStorage.setItem('__mr_zoom', String(z)); } catch (e) {}
+  setBadge('ซูม ' + Math.round(z * 100) + '%');
+}
+
 // ---------- smooth motion loop ----------
-var pending = 0, acc = 0, last = performance.now();
+var pending = 0, pendingX = 0, acc = 0, accX = 0, last = performance.now();
 function tick(now) {
   requestAnimationFrame(tick);   // schedule first, so a page mid-load can never stop the loop
   var dt = Math.min(64, now - last); last = now;
   try { step(dt); } catch (e) { target = null; }
 }
 function step() {
+  if (zoomPend !== 1) zoomStep();
+  if (pendingX) {
+    var sx = Math.abs(pendingX) < 2 ? pendingX : pendingX * 0.35; pendingX -= sx;
+    accX += sx;
+    var wx = accX < 0 ? Math.ceil(accX) : Math.floor(accX);
+    if (wx) { accX -= wx; tgt().scrollLeft += wx; }
+  }
   if (!pending) return;
   var s = Math.abs(pending) < 2 ? pending : pending * 0.35; pending -= s;
   acc += s;
@@ -81,6 +121,7 @@ function step() {
   if (whole) { acc -= whole; try { tgt().scrollTop += whole; } catch (e) { target = null; } }
 }
 requestAnimationFrame(tick);
+if (zoom !== 1) setTimeout(function () { try { tgt(); } catch (e) {} }, 800);   // zoom level kept from before
 
 // ---------- next / previous chapter ----------
 var NEXT = /(next|ถัดไป|ต่อไป|ตอนต่อ|下一|다음|›|»|→|>>)/i;
@@ -154,6 +195,7 @@ function ready(d) {   // the new chapter's page is parsed (images keep loading o
   clearInterval(poll);
   if (d === shownDoc) return;
   shownDoc = d; target = null;
+  if (zoom !== 1) setTimeout(function () { if (shownDoc === d) { target = null; try { tgt(); } catch (e) {} } }, 1500);   // zoom the new chapter too
   try { history.replaceState(null, '', d.URL); } catch (e) {}
   document.title = d.title;
   toast(d.title.slice(0, 60) || 'ตอนใหม่');
@@ -398,6 +440,8 @@ function onMessage(m) {
   var mode = m.mode === 'full' ? 'full' : 'inplace';
   if (m.a === 'scroll') { var d = +m.d; if (isFinite(d)) pending = Math.max(-20000, Math.min(20000, pending + Math.max(-5000, Math.min(5000, d)))); }
   else if (m.a === 'chap') goChapter(m.dir === 'prev' ? 'prev' : 'next', mode);
+  else if (m.a === 'zoom') { var f = +m.f; if (f > 0.5 && f < 2) zoomPend = Math.max(0.25, Math.min(4, zoomPend * f)); }
+  else if (m.a === 'pan') { var dx = +m.dx; if (isFinite(dx)) pendingX = Math.max(-20000, Math.min(20000, pendingX + Math.max(-5000, Math.min(5000, dx)))); }
   else if (m.a === 'search') { var q = clean(m.q).slice(0, 100); if (q) doSearch(q); }
   else if (m.a === 'list') showCurrent();
   else if (m.a === 'page') { var p = Math.floor(+m.p); if (p >= 1 && p <= 999 && lists.seriesUrl) showChapters(lists.seriesUrl, p); }

@@ -60,7 +60,7 @@ dialog#br[open]{display:flex}
 <header><span id="dot"></span><span id="st">กำลังเริ่ม…</span></header>
 
 <div id="pad">
-  <div><b>⇅</b>ลากขึ้น‑ลง = เลื่อนอ่าน<br>ปัดซ้าย = ตอนต่อไป · ปัดขวา = ตอนก่อน<br><small>แตะ 3 ครั้ง = ตั้งค่า</small></div>
+  <div><b>⇅</b>ลากขึ้น‑ลง = เลื่อนอ่าน<br>ปัดซ้าย = ตอนต่อไป · ปัดขวา = ตอนก่อน<br>จีบสองนิ้ว = ซูม · ลากสองนิ้ว = เลื่อนทุกทิศ<br><small>แตะ 3 ครั้ง = ตั้งค่า</small></div>
   <div id="flash"></div>
 </div>
 
@@ -126,7 +126,7 @@ const newK = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789', r = crypto.get
 let K = cleanK(new URLSearchParams(location.search).get('k')) || cleanK(store('k')) || newK();
 // The iPad only runs r.js if it is byte-for-byte the reviewed version (hash below). If anyone changed the file
 // on GitHub, the browser would refuse to run it. Changing r.js means updating this hash and re-copying the bookmarklet.
-const R_SRI = 'sha384-6WAm+xqZHygj2N7fC5AlNizrNkAcQ2GzMYb3QK1Mi6VMICVACpIWNfq/7aFFJp87';
+const R_SRI = 'sha384-togUOHZTvMNHLr2ZGrf2F7lo3YsKfP/fqn2ajXRLy96TWknV7BsUilQ0IC1l8/aG';
 // a different address per version, so the iPad never reuses an older cached copy (which the hash would reject)
 const R_VER = R_SRI.slice(7, 19).replace(/[^A-Za-z0-9]/g, '');
 const bookmarklet = () => `javascript:(function(){window.__MR_K='${K}';var s=document.createElement('script');s.src='${BASE}r.js?v=${R_VER}';s.integrity='${R_SRI}';s.crossOrigin='anonymous';document.body.appendChild(s)})()`;
@@ -218,8 +218,13 @@ document.addEventListener('visibilitychange', () => {
 const flash = txt => { const f = $('flash'); f.textContent = txt; f.style.transition = 'none'; f.style.opacity = 1; setTimeout(() => { f.style.transition = ''; f.style.opacity = 0; }, 350); };
 
 // ---- vertical drag with inertia (sends pixels; positive = page moves down) ----
-let pending = 0, vel = 0, touching = false;
+let pending = 0, vel = 0, touching = false, pendZoom = 1, pendX = 0;
 const pump = () => {
+  if (Math.abs(pendZoom - 1) > 0.002) {   // pinch: send the change in size since the last frame
+    const f = Math.max(0.55, Math.min(1.8, pendZoom));
+    send({ a: 'zoom', f }); pendZoom = 1;
+  }
+  if (Math.abs(pendX) >= 1) { const dx = Math.round(pendX); send({ a: 'pan', dx }); pendX = 0; }
   if (!touching && Math.abs(vel) > 0.02) { pending += vel * 16; vel *= 0.94; } else if (!touching) vel = 0;
   if (Math.abs(pending) >= 1) {
     const d = Math.round(pending);
@@ -231,15 +236,34 @@ requestAnimationFrame(pump);
 
 // ---- gesture: axis lock decides scroll vs chapter swipe; triple tap = settings ----
 const LOCK = 12, SWIPE = 50, TAP_GAP = 450;
-let x0, y0, t0, lastY, lastT, axis, lastChap = 0, taps = 0, lastTap = 0;
+let x0, y0, t0, lastY, lastT, axis, lastChap = 0, taps = 0, lastTap = 0, pinch = null;
 const pad = $('pad');
+// two fingers: distance between them = zoom, their middle point moving = move the page any direction
+const two = e => {
+  const a = e.touches[0], b = e.touches[1];
+  return { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 };
+};
 pad.addEventListener('touchstart', e => {
-  e.preventDefault(); if (e.touches.length > 1) return;
+  e.preventDefault();
+  if (e.touches.length >= 2) {           // second finger down: this gesture is a pinch/pan until all fingers lift
+    pinch = two(e); axis = 'p'; touching = true; vel = 0; taps = 0; pad.classList.add('touch');
+    return;
+  }
+  if (axis === 'p') return;
   touching = true; vel = 0; axis = null; pad.classList.add('touch');
   x0 = e.touches[0].clientX; y0 = lastY = e.touches[0].clientY; t0 = lastT = performance.now();
 }, { passive: false });
 pad.addEventListener('touchmove', e => {
   e.preventDefault();
+  if (axis === 'p') {
+    if (!pinch || e.touches.length < 2) return;
+    const n = two(e), k = S.sens * (S.invert ? -1 : 1);
+    if (pinch.d > 20 && n.d > 20) pendZoom *= n.d / pinch.d;
+    pendX += (pinch.x - n.x) * S.sens;    // fingers move left -> see more of the right side
+    pending += (pinch.y - n.y) * k;
+    pinch = n;
+    return;
+  }
   const x = e.touches[0].clientX, y = e.touches[0].clientY, t = performance.now();
   if (axis === null) {
     const dx = Math.abs(x - x0), dy = Math.abs(y - y0);
@@ -255,6 +279,11 @@ pad.addEventListener('touchmove', e => {
   }
 }, { passive: false });
 const end = e => {
+  if (axis === 'p') {                     // pinch: nothing else happens until every finger is up
+    pinch = null;
+    if (!e.touches || !e.touches.length) { axis = null; touching = false; pad.classList.remove('touch'); }
+    return;
+  }
   pad.classList.remove('touch');
   touching = false;
   if (axis === null && e.type === 'touchend') {          // a tap (no movement)
