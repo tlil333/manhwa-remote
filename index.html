@@ -38,6 +38,22 @@ textarea{width:100%;height:84px;font:12px/1.4 ui-monospace,Menlo,monospace;color
 input[type=range]{width:100%;accent-color:var(--acc);height:36px}
 small{color:var(--dim)}
 code{background:#0d0f12;padding:1px 5px;border-radius:5px}
+/* search / chapter picker */
+dialog#br{width:100vw;max-width:100vw;height:100%;max-height:100%;margin:0;border-radius:0;padding:calc(env(safe-area-inset-top) + 8px) 10px calc(env(safe-area-inset-bottom) + 8px);flex-direction:column;gap:8px}
+dialog#br[open]{display:flex}
+#brHead{display:flex;align-items:center;gap:8px}
+#brHead button{width:48px;flex:none;margin:0;font-size:22px}
+#brTitle{flex:1;min-width:0;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#brForm{display:flex;gap:8px}
+#brForm input{flex:1;font:inherit;font-size:16px;color:var(--ink);background:var(--btn);border:0;border-radius:12px;min-height:48px;padding:0 12px;-webkit-user-select:text;user-select:text}
+#brForm button{width:auto;padding:0 16px;margin:0}
+#brMsg{color:var(--dim);font-size:14px;min-height:20px}
+#brList{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;display:flex;flex-direction:column;gap:6px}
+#brList button{margin:0;text-align:left;padding:10px 14px;font-weight:500;min-height:48px;flex:none}
+#brList button.cur{background:#3a2a24;box-shadow:inset 3px 0 0 var(--acc)}
+#brPager{display:none}
+#brPager button{margin:0}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px}
 </style>
 </head>
 <body>
@@ -72,6 +88,7 @@ code{background:#0d0f12;padding:1px 5px;border-radius:5px}
 <!-- settings -->
 <dialog id="dlg">
   <h2>ตั้งค่า</h2>
+  <div class="row2"><button class="pri" id="goSearch">🔍 ค้นหาเรื่อง</button><button class="pri" id="goChapters">📖 เลือกตอน</button></div>
   <label>เปลี่ยนตอนแบบ
     <select id="mode">
       <option value="inplace">โหลดในหน้าเดิม (ไม่ต้องกด bookmarklet ใหม่)</option>
@@ -87,6 +104,15 @@ code{background:#0d0f12;padding:1px 5px;border-radius:5px}
   <form method="dialog"><button class="pri">เสร็จ</button></form>
 </dialog>
 
+<!-- search a story / pick a chapter (the list comes from the iPad, which reads the site) -->
+<dialog id="br">
+  <div id="brHead"><button id="brBack" aria-label="กลับ">‹</button><b id="brTitle"></b><button id="brClose" aria-label="ปิด">✕</button></div>
+  <form id="brForm"><input id="brQ" type="search" placeholder="ชื่อเรื่อง…" enterkeyhint="search" autocomplete="off"><button class="pri">ค้นหา</button></form>
+  <div id="brMsg"></div>
+  <div id="brList"></div>
+  <div class="row" id="brPager"><button id="brPrev">◀ หน้าก่อน</button><button id="brNext">หน้าถัดไป ▶</button></div>
+</dialog>
+
 <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js" integrity="sha384-x0YgkOr/3UOZP2CRDxGW9e0Q+2Qjyr3uJrm4xU32Y7ZCNAo7Cc7bjhrZMi/dwczu" crossorigin="anonymous"></script>
 <script>
 {
@@ -100,7 +126,7 @@ const newK = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789', r = crypto.get
 let K = cleanK(new URLSearchParams(location.search).get('k')) || cleanK(store('k')) || newK();
 // The iPad only runs r.js if it is byte-for-byte the reviewed version (hash below). If anyone changed the file
 // on GitHub, the browser would refuse to run it. Changing r.js means updating this hash and re-copying the bookmarklet.
-const R_SRI = 'sha384-6h9BRuZqGBj+CyFJzZnumAD2E7AJux+aUIEClFjHgv2Yqs1je0nU5dEdfS1TZdqR';
+const R_SRI = 'sha384-fwlDRzV7TgsNhNGhwxGlGJeVnXhXUXZhAUc6p5LPUqFWkoc2NqRSb1qN3P9O7n5a';
 const bookmarklet = () => `javascript:(function(){window.__MR_K='${K}';var s=document.createElement('script');s.src='${BASE}r.js';s.integrity='${R_SRI}';s.crossOrigin='anonymous';document.body.appendChild(s)})()`;
 const applyK = () => {
   store('k', K);
@@ -146,7 +172,11 @@ function tryConnect() {
   const c = conn = peer.connect('mrw-' + K + '-pad', { reliable: true });
   const t0 = Date.now();
   c.on('open', () => { if (c === conn) { tries = 0; missingSince = 0; status('ok', title || 'iPad เชื่อมแล้ว'); } });
-  c.on('data', m => { if (m && m.a === 'title') { title = String(m.title || '').slice(0, 200); status('ok', title || 'iPad เชื่อมแล้ว'); } });
+  c.on('data', m => {
+    if (!m || typeof m !== 'object') return;
+    if (m.a === 'title') { title = String(m.title || '').slice(0, 200); status('ok', title || 'iPad เชื่อมแล้ว'); }
+    else if (m.a === 'list' || m.a === 'err') onList(m);
+  });
   const lost = () => { if (c !== conn) return; conn = null; status('wait', 'iPad หลุด — กำลังหาใหม่…'); retryT = setTimeout(tryConnect, 2000); };
   c.on('close', lost); c.on('error', lost);
   if (!missingSince) status('wait', 'กำลังหา iPad…');
@@ -247,6 +277,76 @@ const end = e => {
 };
 pad.addEventListener('touchend', end); pad.addEventListener('touchcancel', end);
 pad.addEventListener('wheel', e => { e.preventDefault(); pending += e.deltaY; }, { passive: false }); // for testing on a computer
+
+// ---- search a story / pick a chapter: the iPad reads the site and sends back plain text lists ----
+const br = $('br');
+let view = 'search', seriesList = null, chapPage = 0, waitT = 0;
+const brMsg = t => { $('brMsg').textContent = t; };
+const busy = t => {
+  brMsg(t); clearTimeout(waitT);
+  waitT = setTimeout(() => brMsg('iPad ยังไม่ตอบ — เว็บอาจโหลดช้า ลองใหม่อีกครั้ง'), 25000);
+};
+function render(kind, title, items, cur, page, more) {
+  view = kind;
+  $('brTitle').textContent = title;
+  $('brForm').style.display = kind === 'series' || kind === 'search' ? 'flex' : 'none';
+  $('brBack').style.visibility = kind === 'chapters' && seriesList ? 'visible' : 'hidden';
+  const list = $('brList'); list.textContent = '';
+  (items || []).forEach((t, i) => {
+    const b = document.createElement('button');
+    b.textContent = String(t).slice(0, 120);   // plain text only
+    if (i === cur) b.className = 'cur';
+    b.addEventListener('click', () => pick(kind, i, b.textContent));
+    list.appendChild(b);
+  });
+  const pg = $('brPager');
+  pg.style.display = kind === 'chapters' && page ? 'grid' : 'none';
+  $('brPrev').disabled = !(page > 1); $('brNext').disabled = !more;
+  chapPage = page || 0;
+  const c = list.querySelector('.cur'); if (c) c.scrollIntoView({ block: 'center' }); else list.scrollTop = 0;
+}
+function onList(m) {
+  if (!br.open) return;
+  clearTimeout(waitT);
+  if (m.a === 'err') { brMsg(String(m.msg || 'มีปัญหา').slice(0, 200)); return; }
+  const items = Array.isArray(m.items) ? m.items.slice(0, 1500) : [];
+  const title = String(m.title || '').slice(0, 200);
+  if (m.kind === 'series') { seriesList = { title, items }; render('series', title, items, -1); brMsg(items.length + ' เรื่อง — แตะเพื่อดูตอน'); }
+  else if (m.kind === 'chapters') {
+    const page = Math.max(0, Math.floor(+m.page) || 0);
+    render('chapters', title || 'เลือกตอน', items, Math.floor(+m.cur), page, !!m.more);
+    brMsg(items.length + ' ตอน' + (page ? ' · หน้า ' + page : '') + ' — แตะเพื่อเปิดบน iPad');
+  }
+}
+function pick(kind, i, label) {
+  if (!send({ a: 'pick', kind, i, mode: S.mode })) { brMsg('ยังไม่ได้เชื่อม iPad'); return; }
+  if (kind === 'series') busy('กำลังโหลดรายชื่อตอน…');
+  else { br.close(); flash('เปิด ' + label.slice(0, 20)); }
+}
+function openBrowse(kind) {
+  $('dlg').close(); br.showModal();
+  if (kind === 'search') {
+    if (seriesList) { render('series', seriesList.title, seriesList.items, -1); brMsg('พิมพ์ชื่อเรื่องแล้วกดค้นหา'); }
+    else { render('search', 'ค้นหาเรื่อง', [], -1); brMsg('ค้นในเว็บที่เปิดอยู่บน iPad'); }
+    setTimeout(() => $('brQ').focus(), 50);
+  } else {
+    render('chapters', 'เลือกตอน', [], -1);
+    if (send({ a: 'list' })) busy('กำลังโหลดรายชื่อตอนของเรื่องที่เปิดอยู่…'); else brMsg('ยังไม่ได้เชื่อม iPad');
+  }
+}
+$('goSearch').addEventListener('click', () => openBrowse('search'));
+$('goChapters').addEventListener('click', () => openBrowse('chapters'));
+$('brClose').addEventListener('click', () => br.close());
+$('brBack').addEventListener('click', () => { if (seriesList) { render('series', seriesList.title, seriesList.items, -1); brMsg(''); } });
+$('brForm').addEventListener('submit', e => {
+  e.preventDefault();
+  const q = $('brQ').value.trim().slice(0, 100);
+  if (!q) return;
+  $('brQ').blur();
+  if (send({ a: 'search', q })) busy('กำลังค้นหา "' + q + '"…'); else brMsg('ยังไม่ได้เชื่อม iPad');
+});
+$('brPrev').addEventListener('click', () => { if (chapPage > 1 && send({ a: 'page', p: chapPage - 1 })) busy('กำลังโหลดหน้า ' + (chapPage - 1) + '…'); });
+$('brNext').addEventListener('click', () => { if (send({ a: 'page', p: chapPage + 1 })) busy('กำลังโหลดหน้า ' + (chapPage + 1) + '…'); });
 }
 </script>
 </body>

@@ -197,12 +197,178 @@ function goChapter(dir, mode) {
   openInFrame(t.url);
 }
 
-// The only things a connected phone can make this page do: scroll by a number of pixels, or go to the
-// next/previous chapter found on the site itself. Nothing from the message is ever run, opened or inserted as HTML.
+// ---------- search a story / pick a chapter ----------
+// Works on MangaReader-theme sites (mangakimi, dark-manga and many Thai sites) and comix.
+// The phone only ever sends a search text or a number from a list this page made itself; every link opened
+// here was read from the same site, and only same-site http(s) links are kept.
+function sameSite(u, base) {
+  try { var x = new URL(u, base); if (/^https?:$/.test(x.protocol) && x.origin === location.origin) return x.href; } catch (e) {}
+  return null;
+}
+function txt(el) {   // text with a space between parts ("Ch.198" + "Epilogue" -> "Ch.198 Epilogue")
+  var out = [];
+  (function walk(n) { if (n.nodeType === 3) out.push(n.nodeValue); else for (var c = n.firstChild; c; c = c.nextSibling) walk(c); })(el);
+  return clean(out.join(' '));
+}
+function clean(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, 120); }
+function collect(nodes, base, label, byLabel) {
+  var out = [], seen = {};
+  for (var i = 0; i < nodes.length && out.length < 1500; i++) {
+    var u = sameSite(nodes[i].getAttribute('href'), base), t = clean(label(nodes[i]));
+    if (!u || !t) continue;
+    var key = byLabel ? t : u.split('#')[0];
+    if (seen[key]) continue; seen[key] = 1;
+    out.push({ t: t, u: u });
+  }
+  return out;
+}
+var SITES = {
+  mr: {   // WordPress "MangaReader" theme: plain HTML pages
+    search: function (q) { return location.origin + '/?s=' + encodeURIComponent(q); },
+    results: function (d, base) {
+      return collect(d.querySelectorAll('.bsx a[href], .listupd .bs a[href]'), base, function (a) {
+        return a.getAttribute('title') || txt(a.querySelector('.tt') || a);
+      });
+    },
+    seriesOf: function (d, base) {
+      if (d.querySelector('#chapterlist')) return base.split('#')[0];
+      var a = d.querySelector('.allc a[href]'); if (a) return sameSite(a.getAttribute('href'), base);
+      var bs = d.querySelectorAll('.ts-breadcrumb a[href]');
+      for (var i = 0; i < bs.length; i++) {
+        var u = sameSite(bs[i].getAttribute('href'), base);
+        if (u && u !== location.origin + '/' && u.split('#')[0] !== base.split('#')[0]) return u;
+      }
+      return null;
+    },
+    chapters: function (d, base) {
+      return collect(d.querySelectorAll('#chapterlist li a[href]'), base, function (a) { return txt(a.querySelector('.chapternum') || a); });
+    },
+    pageUrl: function (s) { return s; }
+  },
+  comix: {   // pages are built by JavaScript, so they are read from an invisible frame
+    live: true,
+    search: function (q) { return location.origin + '/browse?q=' + encodeURIComponent(q) + '&sort=relevance%3Adesc'; },
+    results: function (d, base) {
+      var as = d.querySelectorAll('main a[href^="/title/"]'), keep = [];
+      for (var i = 0; i < as.length; i++) if (as[i].querySelector('h1,h2,h3,h4')) keep.push(as[i]);
+      return collect(keep, base, function (a) { return txt(a.querySelector('h1,h2,h3,h4')); });
+    },
+    seriesOf: function (d, base) {
+      var m = new URL(base).pathname.match(/^\/title\/[^\/]+/);
+      return m ? location.origin + m[0] : null;
+    },
+    chapters: function (d, base) {
+      return collect(d.querySelectorAll('a.mchap-row__primary[href]'), base, txt, true);
+    },
+    paged: true,
+    pageUrl: function (s, p) { return s + '?page=' + p; },
+    more: function (d) {
+      var bs = d.querySelectorAll('button');
+      for (var i = 0; i < bs.length; i++) {
+        if ((bs[i].getAttribute('aria-label') || bs[i].textContent).trim() === 'Next page') return !bs[i].disabled;
+      }
+      return false;
+    }
+  }
+};
+function siteKind() {
+  var d = doc(), h = location.hostname;
+  if (/(^|\.)comix\./.test(h) || d.querySelector('.mchap-row,[class*="rpage-"]')) return 'comix';
+  if (/(^|\.)(mangakimi|dark-manga)\./.test(h) || d.querySelector('#chapterlist,.ts-breadcrumb,.allc,.bsx') || dataUrl(win(), d, 'next') !== null) return 'mr';
+  return null;
+}
+function loadStatic(url, cb) {
+  fetch(url, { credentials: 'same-origin' }).then(function (r) {
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return r.text();
+  }).then(function (t) { cb(null, new DOMParser().parseFromString(t, 'text/html')); },
+          function (e) { cb((e && e.message) || 'โหลดไม่ได้'); });
+}
+var scout = null;
+function loadLive(url, ready, wait, cb) {
+  if (scout) { try { scout.remove(); } catch (e) {} }
+  var f = scout = document.createElement('iframe'), t0 = Date.now();
+  f.setAttribute('style', 'position:fixed;left:0;top:0;width:1000px;height:800px;border:0;visibility:hidden;pointer-events:none;z-index:-1');
+  f.src = url; document.body.appendChild(f);
+  var iv = setInterval(function () {
+    if (f !== scout) { clearInterval(iv); return; }
+    var d = null; try { d = f.contentDocument; } catch (e) {}
+    var got = false; try { got = !!(d && d.URL !== 'about:blank' && d.readyState !== 'loading' && ready(d)); } catch (e) {}
+    if (!got && Date.now() - t0 < wait) return;
+    clearInterval(iv);
+    setTimeout(function () {   // let the list finish drawing
+      try { cb(got ? null : 'timeout', got ? f.contentDocument : null); }
+      finally { try { f.remove(); } catch (e) {} if (scout === f) scout = null; }
+    }, got ? 600 : 0);
+  }, 300);
+}
+var lists = { series: [], chapters: [], seriesUrl: '' }, req = 0;
+function reply(m) {
+  for (var i = 0; i < conns.length; i++) { try { if (conns[i].open) conns[i].send(m); } catch (e) {} }
+}
+function looksLikeCheck(d) { return d && /just a moment|attention required|security check|cloudflare|กรุณารอ/i.test(d.title || ''); }
+function doSearch(q) {
+  var k = siteKind(), S = SITES[k], id = ++req;
+  if (!S) { reply({ a: 'err', msg: 'เว็บนี้ยังค้นหาไม่ได้ (ใช้ได้กับ mangakimi, dark-manga, comix)' }); return; }
+  var url = S.search(q);
+  var done = function (err, d) {
+    if (id !== req) return;
+    var r = d ? S.results(d, url) : [];
+    if (!r.length && (looksLikeCheck(d) || /HTTP 40[39]/.test(err || ''))) {
+      openInFrame(url);   // show the site's own check on the iPad, for the person to answer there
+      reply({ a: 'err', msg: 'เว็บขอให้ยืนยันว่าเป็นคน — ทำบน iPad แล้วกดค้นหาอีกครั้ง' });
+      return;
+    }
+    if (!r.length) { reply({ a: 'err', msg: err && err !== 'timeout' ? 'ค้นหาไม่ได้ (' + err + ')' : 'ไม่เจอเรื่อง "' + q + '"' }); return; }
+    lists.series = r.map(function (x) { return x.u; });
+    reply({ a: 'list', kind: 'series', title: 'ผลค้นหา: ' + q, items: r.map(function (x) { return x.t; }) });
+  };
+  if (S.live) loadLive(url, function (d) { return S.results(d, d.URL).length; }, 12000, done);
+  else loadStatic(url, done);
+}
+function showChapters(seriesUrl, page) {
+  var k = siteKind(), S = SITES[k], id = ++req;
+  if (!S) { reply({ a: 'err', msg: 'เว็บนี้ยังเลือกตอนไม่ได้' }); return; }
+  page = S.paged ? page : 1;
+  var url = S.pageUrl(seriesUrl, page);
+  var done = function (err, d) {
+    if (id !== req) return;
+    var r = d ? S.chapters(d, url) : [];
+    if (!r.length) { reply({ a: 'err', msg: looksLikeCheck(d) ? 'เว็บขอให้ยืนยันว่าเป็นคน — เปิดหน้าเว็บบน iPad ก่อน' : 'ไม่เจอรายชื่อตอน' + (err ? ' (' + err + ')' : '') }); return; }
+    var here = win().location.href.split('#')[0], cur = -1;
+    for (var i = 0; i < r.length; i++) if (r[i].u.split('#')[0] === here) cur = i;
+    var h = d.querySelector('h1');
+    lists.chapters = r.map(function (x) { return x.u; }); lists.seriesUrl = seriesUrl;
+    reply({ a: 'list', kind: 'chapters', title: clean(h ? txt(h) : d.title), items: r.map(function (x) { return x.t; }),
+            cur: cur, page: S.paged ? page : 0, more: !!(S.more && S.more(d)) });
+  };
+  if (S.live) loadLive(url, function (d) { return S.chapters(d, d.URL).length; }, 15000, done);
+  else loadStatic(url, done);
+}
+function showCurrent() {
+  var k = siteKind(), S = SITES[k];
+  var s = S && S.seriesOf(doc(), win().location.href);
+  if (!s) { reply({ a: 'err', msg: 'เปิดหน้าตอนหรือหน้าเรื่องบน iPad ก่อน หรือใช้ค้นหาเรื่อง' }); return; }
+  showChapters(s, 1);
+}
+
+// The only things a connected phone can make this page do: scroll by a number of pixels, go to the
+// next/previous chapter found on the site itself, search the site, or open an item from a list this page made.
+// Nothing from the message is ever run, opened or inserted as HTML.
 function onMessage(m) {
   if (!m || typeof m !== 'object') return;
+  var mode = m.mode === 'full' ? 'full' : 'inplace';
   if (m.a === 'scroll') { var d = +m.d; if (isFinite(d)) pending = Math.max(-20000, Math.min(20000, pending + Math.max(-5000, Math.min(5000, d)))); }
-  else if (m.a === 'chap') goChapter(m.dir === 'prev' ? 'prev' : 'next', m.mode === 'full' ? 'full' : 'inplace');
+  else if (m.a === 'chap') goChapter(m.dir === 'prev' ? 'prev' : 'next', mode);
+  else if (m.a === 'search') { var q = clean(m.q).slice(0, 100); if (q) doSearch(q); }
+  else if (m.a === 'list') showCurrent();
+  else if (m.a === 'page') { var p = Math.floor(+m.p); if (p >= 1 && p <= 999 && lists.seriesUrl) showChapters(lists.seriesUrl, p); }
+  else if (m.a === 'pick') {
+    var i = Math.floor(+m.i), arr = m.kind === 'series' ? lists.series : lists.chapters;
+    if (!(i >= 0 && i < arr.length)) return;
+    if (m.kind === 'series') showChapters(arr[i], 1);
+    else { req++; if (mode === 'full') location.href = arr[i]; else openInFrame(arr[i]); }
+  }
 }
 
 // ---------- connection (PeerJS) ----------
