@@ -17,7 +17,7 @@ body{display:flex;flex-direction:column;gap:8px;padding:calc(env(safe-area-inset
 header{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--dim);min-height:20px}
 #dot{width:9px;height:9px;border-radius:50%;background:#666;flex:none}
 #dot.ok{background:var(--ok)}#dot.wait{background:var(--wait)}#dot.off{background:var(--acc)}
-#st{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#st{flex:1;min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;-webkit-user-select:text;user-select:text}
 #pad{flex:1;background:var(--pad);border-radius:20px;display:grid;place-items:center;text-align:center;color:#80868f;touch-action:none;position:relative;overflow:hidden;font-size:14px}
 #pad.touch{background:#20242c}
 #pad b{display:block;font-size:40px;color:#3a3f48;line-height:1.1}
@@ -134,17 +134,31 @@ const status = (cls, txt) => { $('dot').className = cls; $('st').textContent = t
 let peer = null, conn = null, retryT = 0, title = '';
 const isOpen = () => conn && conn.open;
 const send = m => { if (isOpen()) { try { conn.send(m); return true; } catch (e) {} } return false; };
+// What the top bar says while not connected, so it is clear WHY it is not connected
+const WAIT_MISSING = () => `ไม่เจอ iPad ที่ใช้รหัส ${K} — แตะบุ๊กมาร์ก "รีโมท" บน iPad / เช็กว่าในบุ๊กมาร์กมีรหัส ${K}`;
+let missingSince = 0, tries = 0;
 function tryConnect() {
   clearTimeout(retryT);
   if (!peer || peer.destroyed || peer.disconnected || !peer.open) return;
   if (isOpen()) return;
   if (conn) { try { conn.close(); } catch (e) {} }
+  tries++;
   const c = conn = peer.connect('mrw-' + K + '-pad', { reliable: true });
-  c.on('open', () => { if (c === conn) status('ok', title || 'iPad เชื่อมแล้ว'); });
+  const t0 = Date.now();
+  c.on('open', () => { if (c === conn) { tries = 0; missingSince = 0; status('ok', title || 'iPad เชื่อมแล้ว'); } });
   c.on('data', m => { if (m && m.a === 'title') { title = String(m.title || '').slice(0, 200); status('ok', title || 'iPad เชื่อมแล้ว'); } });
-  const lost = () => { if (c !== conn) return; conn = null; status('wait', 'รอ iPad… แตะบุ๊กมาร์ก "รีโมท" บนเว็บมังฮวา'); retryT = setTimeout(tryConnect, 2000); };
+  const lost = () => { if (c !== conn) return; conn = null; status('wait', 'iPad หลุด — กำลังหาใหม่…'); retryT = setTimeout(tryConnect, 2000); };
   c.on('close', lost); c.on('error', lost);
-  retryT = setTimeout(() => { if (!isOpen()) tryConnect(); }, 5000);   // no answer yet: try again
+  if (!missingSince) status('wait', 'กำลังหา iPad…');
+  // the server answers "no such iPad" about 5 s after we ask; no answer by 6.5 s means the iPad is there
+  setTimeout(() => {
+    if (c !== conn || isOpen() || (missingSince && Date.now() - missingSince < 15000)) return;   // "no such iPad" seen recently
+    missingSince = 0;
+    let ice = ''; try { ice = c.peerConnection ? c.peerConnection.iceConnectionState : ''; } catch (e) {}
+    if (ice === 'failed' || tries >= 2) status('off', `เจอ iPad แล้ว แต่ต่อตรงไม่ได้ (${ice || 'timeout'}) — Wi‑Fi อาจบล็อกการคุยกันระหว่างเครื่อง`);
+    else status('wait', `เจอ iPad แล้ว กำลังต่อ… (${ice || 'รอ'})`);
+  }, 6500);
+  retryT = setTimeout(() => { if (!isOpen()) tryConnect(); }, 12000);   // no answer yet: try again
 }
 function connect(fresh) {
   clearTimeout(retryT);
@@ -157,7 +171,7 @@ function connect(fresh) {
     peer.on('open', () => { status('wait', 'รอ iPad… แตะบุ๊กมาร์ก "รีโมท" บนเว็บมังฮวา'); tryConnect(); });
     peer.on('disconnected', () => { setTimeout(() => { try { peer.reconnect(); } catch (e) { connect(true); } }, 1500); });
     peer.on('error', e => {
-      if (e.type === 'peer-unavailable') { status('wait', 'รอ iPad… แตะบุ๊กมาร์ก "รีโมท" บนเว็บมังฮวา'); conn = null; retryT = setTimeout(tryConnect, 2500); return; }
+      if (e.type === 'peer-unavailable') { missingSince = Date.now(); tries = 0; status('wait', WAIT_MISSING()); conn = null; retryT = setTimeout(tryConnect, 2500); return; }
       status('off', 'เชื่อมไม่ได้ (' + e.type + ') กำลังลองใหม่…');
       retryT = setTimeout(() => connect(true), 4000);
     });
