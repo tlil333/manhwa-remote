@@ -211,12 +211,12 @@ function txt(el) {   // text with a space between parts ("Ch.198" + "Epilogue" -
   return clean(out.join(' '));
 }
 function clean(s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim().slice(0, 120); }
-function collect(nodes, base, label, byLabel) {
+function collect(nodes, base, label) {
   var out = [], seen = {};
   for (var i = 0; i < nodes.length && out.length < 1500; i++) {
     var u = sameSite(nodes[i].getAttribute('href'), base), t = clean(label(nodes[i]));
     if (!u || !t) continue;
-    var key = byLabel ? t : u.split('#')[0];
+    var key = u.split('#')[0];
     if (seen[key]) continue; seen[key] = 1;
     out.push({ t: t, u: u });
   }
@@ -257,20 +257,30 @@ var SITES = {
       var m = new URL(base).pathname.match(/^\/title\/[^\/]+/);
       return m ? location.origin + m[0] : null;
     },
-    chapters: function (d, base) {
-      return collect(d.querySelectorAll('a.mchap-row__primary[href]'), base, txt, true);
+    chapters: function (d, base) {   // one row per uploader; rows with the same label are merged later
+      return collect(d.querySelectorAll('a.mchap-row__primary[href]'), base, txt);
     },
     paged: true,
-    pageUrl: function (s, p) { return s + '?page=' + p; },
-    more: function (d) {
+    gather: 4,   // site list pages read per page shown on the phone (about 30 chapters)
+    nextBtn: function (d) {
       var bs = d.querySelectorAll('button');
-      for (var i = 0; i < bs.length; i++) {
-        if ((bs[i].getAttribute('aria-label') || bs[i].textContent).trim() === 'Next page') return !bs[i].disabled;
-      }
-      return false;
-    }
+      for (var i = 0; i < bs.length; i++) if ((bs[i].getAttribute('aria-label') || bs[i].textContent).trim() === 'Next page') return bs[i];
+      return null;
+    },
+    pageUrl: function (s, p) { return s + '?page=' + p; },
+    more: function (d) { var b = this.nextBtn(d); return !!(b && !b.disabled); }
   }
 };
+// rows with the same label (same chapter from different uploaders) become one; the one being read wins
+function merge(rows, here) {
+  var out = [], at = {};
+  for (var i = 0; i < rows.length && out.length < 1500; i++) {
+    var r = rows[i], k = r.t;
+    if (at[k] === undefined) { at[k] = out.length; out.push(r); }
+    else if (r.u.split('#')[0] === here) out[at[k]] = r;
+  }
+  return out;
+}
 function siteKind() {
   var d = doc(), h = location.hostname;
   if (/(^|\.)comix\./.test(h) || d.querySelector('.mchap-row,[class*="rpage-"]')) return 'comix';
@@ -297,8 +307,9 @@ function loadLive(url, ready, wait, cb) {
     if (!got && Date.now() - t0 < wait) return;
     clearInterval(iv);
     setTimeout(function () {   // let the list finish drawing
-      try { cb(got ? null : 'timeout', got ? f.contentDocument : null); }
-      finally { try { f.remove(); } catch (e) {} if (scout === f) scout = null; }
+      var fin = function () { try { f.remove(); } catch (e) {} if (scout === f) scout = null; }, keep = false;
+      try { keep = cb(got ? null : 'timeout', got ? f.contentDocument : null, f, fin) === true; }
+      finally { if (!keep) fin(); }   // keep: the caller still reads the frame and calls fin() itself
     }, got ? 600 : 0);
   }, 300);
 }
@@ -330,20 +341,47 @@ function showChapters(seriesUrl, page) {
   var k = siteKind(), S = SITES[k], id = ++req;
   if (!S) { reply({ a: 'err', msg: 'เว็บนี้ยังเลือกตอนไม่ได้' }); return; }
   page = S.paged ? page : 1;
-  var url = S.pageUrl(seriesUrl, page);
-  var done = function (err, d) {
+  var g = S.gather || 1, url = S.pageUrl(seriesUrl, (page - 1) * g + 1);
+  var here = win().location.href.split('#')[0];
+  var finish = function (rows, d, more, err) {
     if (id !== req) return;
-    var r = d ? S.chapters(d, url) : [];
+    var r = merge(rows, here);
     if (!r.length) { reply({ a: 'err', msg: looksLikeCheck(d) ? 'เว็บขอให้ยืนยันว่าเป็นคน — เปิดหน้าเว็บบน iPad ก่อน' : 'ไม่เจอรายชื่อตอน' + (err ? ' (' + err + ')' : '') }); return; }
-    var here = win().location.href.split('#')[0], cur = -1;
+    var cur = -1;
     for (var i = 0; i < r.length; i++) if (r[i].u.split('#')[0] === here) cur = i;
-    var h = d.querySelector('h1');
+    var h = d && (d.querySelector('h1.entry-title, h1[itemprop="name"], .seriestuheader h1, main h1') || d.querySelector('h1'));
     lists.chapters = r.map(function (x) { return x.u; }); lists.seriesUrl = seriesUrl;
-    reply({ a: 'list', kind: 'chapters', title: clean(h ? txt(h) : d.title), items: r.map(function (x) { return x.t; }),
-            cur: cur, page: S.paged ? page : 0, more: !!(S.more && S.more(d)) });
+    reply({ a: 'list', kind: 'chapters', title: clean(h ? txt(h) : (d ? d.title : '')), items: r.map(function (x) { return x.t; }),
+            cur: cur, page: S.paged ? page : 0, more: !!more });
   };
-  if (S.live) loadLive(url, function (d) { return S.chapters(d, d.URL).length; }, 15000, done);
-  else loadStatic(url, done);
+  if (!S.live) {
+    loadStatic(url, function (err, d) { finish(d ? S.chapters(d, url) : [], d, false, err); });
+    return;
+  }
+  // live site: read the first list page, then press the site's own "Next page" (g - 1) more times
+  loadLive(url, function (d) { return S.chapters(d, d.URL).length; }, 15000, function (err, d, f, fin) {
+    if (err || !d) { finish([], d, false, err); return; }
+    var rows = [], n = 0, title = null;
+    var firstHref = function (dd) { var a = dd && dd.querySelector('a.mchap-row__primary[href]'); return a ? a.getAttribute('href') : ''; };
+    var step = function () {
+      var dd = null; try { dd = f.contentDocument; } catch (e) {}
+      if (id !== req || !dd) { fin(); return; }
+      if (!title) title = dd.querySelector('main h1') ? dd : null;
+      rows = rows.concat(S.chapters(dd, dd.URL));
+      var btn = S.nextBtn(dd), more = !!(btn && !btn.disabled);
+      if (!more || ++n >= g) { finish(rows, title || dd, more); fin(); return; }
+      var first = firstHref(dd), t0 = Date.now();
+      btn.click();
+      var iv = setInterval(function () {
+        var d2 = null; try { d2 = f.contentDocument; } catch (e) {}
+        var h2 = firstHref(d2);
+        if (h2 && h2 !== first) { clearInterval(iv); setTimeout(step, 400); }
+        else if (Date.now() - t0 > 8000 || id !== req) { clearInterval(iv); finish(rows, title || d2, true); fin(); }
+      }, 250);
+    };
+    step();
+    return true;   // keep the frame until done
+  });
 }
 function showCurrent() {
   var k = siteKind(), S = SITES[k];
