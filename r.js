@@ -261,7 +261,7 @@ var SITES = {
       return collect(d.querySelectorAll('a.mchap-row__primary[href]'), base, txt);
     },
     paged: true,
-    gather: 4,   // site list pages read per page shown on the phone (about 30 chapters)
+    gather: 1,   // site list pages read per page shown on the phone; the site blocks quick bursts, so one at a time
     nextBtn: function (d) {
       var bs = d.querySelectorAll('button');
       for (var i = 0; i < bs.length; i++) if ((bs[i].getAttribute('aria-label') || bs[i].textContent).trim() === 'Next page') return bs[i];

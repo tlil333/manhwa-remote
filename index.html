@@ -126,8 +126,10 @@ const newK = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789', r = crypto.get
 let K = cleanK(new URLSearchParams(location.search).get('k')) || cleanK(store('k')) || newK();
 // The iPad only runs r.js if it is byte-for-byte the reviewed version (hash below). If anyone changed the file
 // on GitHub, the browser would refuse to run it. Changing r.js means updating this hash and re-copying the bookmarklet.
-const R_SRI = 'sha384-L1INrWQzU7M+XqkqApQU5PE3QU0+SyjZRgR9ilhVb01TNdtftag9RsFpIKgLwfhT';
-const bookmarklet = () => `javascript:(function(){window.__MR_K='${K}';var s=document.createElement('script');s.src='${BASE}r.js';s.integrity='${R_SRI}';s.crossOrigin='anonymous';document.body.appendChild(s)})()`;
+const R_SRI = 'sha384-6WAm+xqZHygj2N7fC5AlNizrNkAcQ2GzMYb3QK1Mi6VMICVACpIWNfq/7aFFJp87';
+// a different address per version, so the iPad never reuses an older cached copy (which the hash would reject)
+const R_VER = R_SRI.slice(7, 19).replace(/[^A-Za-z0-9]/g, '');
+const bookmarklet = () => `javascript:(function(){window.__MR_K='${K}';var s=document.createElement('script');s.src='${BASE}r.js?v=${R_VER}';s.integrity='${R_SRI}';s.crossOrigin='anonymous';document.body.appendChild(s)})()`;
 const applyK = () => {
   store('k', K);
   history.replaceState(null, '', location.pathname + '?k=' + K);
