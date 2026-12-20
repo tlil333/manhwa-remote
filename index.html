@@ -21,7 +21,7 @@ header{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--dim);m
 #pad{flex:1;background:var(--pad);border-radius:20px;display:grid;place-items:center;text-align:center;color:#80868f;touch-action:none;position:relative;overflow:hidden;font-size:14px}
 #pad.touch{background:#20242c}
 #pad b{display:block;font-size:40px;color:#3a3f48;line-height:1.1}
-#flash{position:absolute;inset:0;display:grid;place-items:center;font-size:30px;font-weight:700;color:var(--ink);opacity:0;transition:opacity .5s;pointer-events:none}
+#flash{position:absolute;inset:0;display:grid;place-items:center;text-align:center;white-space:pre-line;background:var(--pad);font-size:30px;font-weight:700;color:var(--ink);opacity:0;transition:opacity .5s;pointer-events:none}
 dialog{background:#1b1e24;color:var(--ink);border:0;border-radius:20px;width:min(94vw,440px);max-height:90vh;padding:18px;overflow:auto}
 dialog::backdrop{background:#000c}
 dialog label{display:grid;gap:6px;margin:0 0 14px}
@@ -60,7 +60,7 @@ dialog#br[open]{display:flex}
 <header><span id="dot"></span><span id="st">กำลังเริ่ม…</span></header>
 
 <div id="pad">
-  <div><b>⇅</b>ลากขึ้น‑ลง = เลื่อนอ่าน<br>ปัดซ้าย = ตอนต่อไป · ปัดขวา = ตอนก่อน<br>จีบสองนิ้ว = ซูม · ลากสองนิ้ว = เลื่อนทุกทิศ<br><small>แตะ 3 ครั้ง = ตั้งค่า</small></div>
+  <div><b>⇅</b>ลากขึ้น‑ลง = เลื่อนอ่าน<br>ปัดซ้าย 2 ครั้ง = ตอนต่อไป · ปัดขวา 2 ครั้ง = ตอนก่อน<br>จีบสองนิ้ว = ซูม · ลากสองนิ้ว = เลื่อนทุกทิศ<br><small>แตะ 3 ครั้ง = ตั้งค่า</small></div>
   <div id="flash"></div>
 </div>
 
@@ -215,7 +215,7 @@ document.addEventListener('visibilitychange', () => {
   if (!peer || peer.destroyed || peer.disconnected) connect(true); else if (!isOpen()) tryConnect();
 });
 
-const flash = txt => { const f = $('flash'); f.textContent = txt; f.style.transition = 'none'; f.style.opacity = 1; setTimeout(() => { f.style.transition = ''; f.style.opacity = 0; }, 350); };
+const flash = (txt, ms) => { const f = $('flash'); f.textContent = txt; f.style.transition = 'none'; f.style.opacity = 1; clearTimeout(f._t); f._t = setTimeout(() => { f.style.transition = ''; f.style.opacity = 0; }, ms || 350); };
 
 // ---- vertical drag with inertia (sends pixels; positive = page moves down) ----
 let pending = 0, vel = 0, touching = false, pendZoom = 1, pendX = 0;
@@ -236,7 +236,7 @@ requestAnimationFrame(pump);
 
 // ---- gesture: axis lock decides scroll vs chapter swipe; triple tap = settings ----
 const LOCK = 12, SWIPE = 50, TAP_GAP = 450;
-let x0, y0, t0, lastY, lastT, axis, lastChap = 0, taps = 0, lastTap = 0, pinch = null;
+let x0, y0, t0, lastY, lastT, axis, lastChap = 0, taps = 0, lastTap = 0, pinch = null, armDir = null, armT = 0;
 const pad = $('pad');
 // two fingers: distance between them = zoom, their middle point moving = move the page any direction
 const two = e => {
@@ -299,8 +299,14 @@ const end = e => {
   if (axis === 'h' && e.changedTouches && e.changedTouches[0]) {
     const dx = e.changedTouches[0].clientX - x0, now = performance.now();
     if (Math.abs(dx) >= SWIPE && now - lastChap > 1200) {
-      lastChap = now;
       const dir = dx < 0 ? 'next' : 'prev';           // swipe left = next chapter
+      // two swipes the same way within 2 s change the chapter; one swipe alone only asks for the second
+      if (armDir !== dir || now - armT > 2000) {
+        armDir = dir; armT = now;
+        flash(dir === 'next' ? 'ปัดซ้ายอีกครั้ง\nเพื่อไปตอนต่อไป' : 'ปัดขวาอีกครั้ง\nเพื่อไปตอนก่อน', 2000);
+        return;
+      }
+      armDir = null; lastChap = now;
       if (send({ a: 'chap', dir, mode: S.mode })) flash(dir === 'next' ? 'ตอนต่อไป ▶' : '◀ ตอนก่อน');
       else flash('ยังไม่ได้เชื่อม iPad');
     }
