@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="รีโมทมังฮวา">
+<meta name="theme-color" content="#111317">
+<title>รีโมทมังฮวา</title>
+<style>
+:root{--bg:#111317;--pad:#1b1e24;--btn:#262a32;--ink:#f2f2f2;--dim:#9aa0aa;--acc:#ff5a36;--ok:#3ddc84;--wait:#f5c542}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,system-ui,sans-serif;overflow:hidden;overscroll-behavior:none}
+body{display:flex;flex-direction:column;gap:8px;padding:calc(env(safe-area-inset-top) + 6px) 10px calc(env(safe-area-inset-bottom) + 10px)}
+header{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--dim);min-height:20px}
+#dot{width:9px;height:9px;border-radius:50%;background:#666;flex:none}
+#dot.ok{background:var(--ok)}#dot.wait{background:var(--wait)}#dot.off{background:var(--acc)}
+#st{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#pad{flex:1;background:var(--pad);border-radius:20px;display:grid;place-items:center;text-align:center;color:#80868f;touch-action:none;position:relative;overflow:hidden;font-size:14px}
+#pad.touch{background:#20242c}
+#pad b{display:block;font-size:40px;color:#3a3f48;line-height:1.1}
+#flash{position:absolute;inset:0;display:grid;place-items:center;font-size:30px;font-weight:700;color:var(--ink);opacity:0;transition:opacity .5s;pointer-events:none}
+dialog{background:#1b1e24;color:var(--ink);border:0;border-radius:20px;width:min(94vw,440px);max-height:90vh;padding:18px;overflow:auto}
+dialog::backdrop{background:#000c}
+dialog label{display:grid;gap:6px;margin:0 0 14px}
+dialog select,dialog input[type=text]{font:inherit;color:var(--ink);background:var(--btn);border:0;border-radius:12px;min-height:48px;padding:0 12px;width:100%;font-size:16px;-webkit-user-select:text;user-select:text}
+dialog h2{margin:0 0 12px;font-size:20px}
+dialog h3{margin:16px 0 6px;font-size:16px}
+dialog ol{margin:0;padding-left:22px}
+dialog li{margin:0 0 8px}
+dialog button{font:inherit;color:var(--ink);background:var(--btn);border:0;border-radius:14px;min-height:50px;width:100%;font-weight:600;margin-top:8px}
+dialog button.pri{background:var(--acc);color:#fff}
+dialog button:active{background:#3a404b}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+textarea{width:100%;height:84px;font:12px/1.4 ui-monospace,Menlo,monospace;color:#cfd3da;background:#0d0f12;border:0;border-radius:10px;padding:8px;resize:none;-webkit-user-select:text;user-select:text}
+input[type=range]{width:100%;accent-color:var(--acc);height:36px}
+small{color:var(--dim)}
+code{background:#0d0f12;padding:1px 5px;border-radius:5px}
+</style>
+</head>
+<body>
+<header><span id="dot"></span><span id="st">กำลังเริ่ม…</span></header>
+
+<div id="pad">
+  <div><b>⇅</b>ลากขึ้น‑ลง = เลื่อนอ่าน<br>ปัดซ้าย = ตอนต่อไป · ปัดขวา = ตอนก่อน<br><small>แตะ 3 ครั้ง = ตั้งค่า</small></div>
+  <div id="flash"></div>
+</div>
+
+<!-- first-time setup -->
+<dialog id="setup">
+  <h2>ตั้งค่าครั้งแรก</h2>
+  <h3>1. บน iPhone (เครื่องนี้)</h3>
+  <ol>
+    <li>ถ้าเปิดจาก Safari: กด <b>แชร์</b> (สี่เหลี่ยมมีลูกศร) → <b>เพิ่มไปยังหน้าจอโฮม</b> แล้วใช้รีโมทจากไอคอนนั้น</li>
+  </ol>
+  <h3>2. ส่งโค้ดไปที่ iPad</h3>
+  <textarea id="bm" readonly></textarea>
+  <div class="row"><button id="copyBm">คัดลอกโค้ด</button><button id="shareBm">แชร์ (AirDrop)</button></div>
+  <small>Apple ID เดียวกันกับ iPad: กดคัดลอกแล้ววางบน iPad ได้เลย · ไม่ใช่: ใช้ AirDrop</small>
+  <h3>3. บน iPad (Safari หรือ Brave)</h3>
+  <ol>
+    <li>เปิดเว็บไหนก็ได้ → เพิ่มเป็น<b>บุ๊กมาร์ก</b> ตั้งชื่อ <b>รีโมท</b> (ถ้ามีอันเดิมแล้วใช้อันนั้น)</li>
+    <li>แก้ไขบุ๊กมาร์ก → ลบ URL ทิ้ง → <b>วางโค้ด</b> → บันทึก</li>
+    <li>เปิดเว็บมังฮวา → แตะบุ๊กมาร์ก <b>รีโมท</b> → มุมซ้ายล่างขึ้น "เชื่อม iPhone แล้ว ✓"</li>
+  </ol>
+  <small>รหัสคู่ของเครื่องนี้: <code id="kShow"></code> — แต่ละ iPhone มีรหัสของตัวเอง จึงใช้หลายชุดพร้อมกันได้</small>
+  <form method="dialog"><button class="pri" id="setupDone">เสร็จแล้ว</button></form>
+</dialog>
+
+<!-- settings -->
+<dialog id="dlg">
+  <h2>ตั้งค่า</h2>
+  <label>เปลี่ยนตอนแบบ
+    <select id="mode">
+      <option value="inplace">โหลดในหน้าเดิม (ไม่ต้องกด bookmarklet ใหม่)</option>
+      <option value="full">โหลดใหม่ทั้งหน้า (ต้องกด bookmarklet ใหม่ทุกตอน)</option>
+    </select>
+  </label>
+  <label>ความไวการเลื่อน <input id="sens" type="range" min="0.5" max="6" step="0.25" value="2"></label>
+  <label><span><input id="invert" type="checkbox"> กลับทิศการเลื่อนขึ้น‑ลง</span></label>
+  <label>รหัสคู่ (ต้องตรงกับใน bookmarklet บน iPad)
+    <input id="kEdit" type="text" autocapitalize="off" autocomplete="off" spellcheck="false">
+  </label>
+  <button id="openSetup">วิธีตั้งค่า iPad / โค้ด bookmarklet</button>
+  <form method="dialog"><button class="pri">เสร็จ</button></form>
+</dialog>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js" integrity="sha384-x0YgkOr/3UOZP2CRDxGW9e0Q+2Qjyr3uJrm4xU32Y7ZCNAo7Cc7bjhrZMi/dwczu" crossorigin="anonymous"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const store = (k, v) => { try { if (v === undefined) return localStorage.getItem('mrw_' + k); localStorage.setItem('mrw_' + k, v); } catch (e) { return null; } };
+const BASE = location.origin + location.pathname.replace(/[^/]*$/, '');
+
+// ---- pair code: kept in the address (?k=) so the Home Screen icon keeps it, and in storage ----
+const cleanK = s => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 24);
+const newK = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789', r = crypto.getRandomValues(new Uint8Array(12)); return Array.from(r, b => a[b % a.length]).join(''); };
+let K = cleanK(new URLSearchParams(location.search).get('k')) || cleanK(store('k')) || newK();
+// The iPad only runs r.js if it is byte-for-byte the reviewed version (hash below). If anyone changed the file
+// on GitHub, the browser would refuse to run it. Changing r.js means updating this hash and re-copying the bookmarklet.
+const R_SRI = 'sha384-2ahbDlLmtCDb+NhlWRtQd6DWb4dCk4VnHPndp7NKBcXGxXwvAtIVMs2vCeDPLKYQ';
+const bookmarklet = () => `javascript:(function(){window.__MR_K='${K}';var s=document.createElement('script');s.src='${BASE}r.js';s.integrity='${R_SRI}';s.crossOrigin='anonymous';document.body.appendChild(s)})()`;
+const applyK = () => {
+  store('k', K);
+  history.replaceState(null, '', location.pathname + '?k=' + K);
+  $('bm').value = bookmarklet(); $('kShow').textContent = K; $('kEdit').value = K;
+};
+applyK();
+
+// ---- settings ----
+const S = { mode: store('mode') || 'inplace', sens: +(store('sens') || 2), invert: store('invert') === '1' };
+$('mode').value = S.mode; $('sens').value = S.sens; $('invert').checked = S.invert;
+$('mode').addEventListener('change', e => { S.mode = e.target.value; store('mode', S.mode); });
+$('sens').addEventListener('input', e => { S.sens = +e.target.value; store('sens', S.sens); });
+$('invert').addEventListener('change', e => { S.invert = e.target.checked; store('invert', S.invert ? '1' : '0'); });
+$('kEdit').addEventListener('change', e => { const k = cleanK(e.target.value); if (k.length >= 6 && k !== K) { K = k; applyK(); connect(true); } else e.target.value = K; });
+$('openSetup').addEventListener('click', () => { $('dlg').close(); $('setup').showModal(); });
+$('setupDone').addEventListener('click', () => store('setup', '1'));
+$('copyBm').addEventListener('click', async e => {
+  const b = e.target;
+  try { await navigator.clipboard.writeText($('bm').value); } catch (err) { $('bm').select(); document.execCommand('copy'); }
+  b.textContent = 'คัดลอกแล้ว ✓'; setTimeout(() => b.textContent = 'คัดลอกโค้ด', 1500);
+});
+$('shareBm').addEventListener('click', () => {
+  if (navigator.share) navigator.share({ text: $('bm').value }).catch(() => {});
+  else alert('เครื่องนี้แชร์ไม่ได้ ใช้ปุ่มคัดลอกแทน');
+});
+if (store('setup') !== '1') $('setup').showModal();
+
+// ---- connection: straight to the iPad over WebRTC; PeerJS server only helps them find each other ----
+const status = (cls, txt) => { $('dot').className = cls; $('st').textContent = txt; };
+let peer = null, conn = null, retryT = 0, title = '';
+const isOpen = () => conn && conn.open;
+const send = m => { if (isOpen()) { try { conn.send(m); return true; } catch (e) {} } return false; };
+function tryConnect() {
+  clearTimeout(retryT);
+  if (!peer || peer.destroyed || peer.disconnected || !peer.open) return;
+  if (isOpen()) return;
+  if (conn) { try { conn.close(); } catch (e) {} }
+  const c = conn = peer.connect('mrw-' + K + '-pad', { reliable: true });
+  c.on('open', () => { if (c === conn) status('ok', title || 'iPad เชื่อมแล้ว'); });
+  c.on('data', m => { if (m && m.a === 'title') { title = String(m.title || '').slice(0, 200); status('ok', title || 'iPad เชื่อมแล้ว'); } });
+  const lost = () => { if (c !== conn) return; conn = null; status('wait', 'รอ iPad… แตะบุ๊กมาร์ก "รีโมท" บนเว็บมังฮวา'); retryT = setTimeout(tryConnect, 2000); };
+  c.on('close', lost); c.on('error', lost);
+  retryT = setTimeout(() => { if (!isOpen()) tryConnect(); }, 5000);   // no answer yet: try again
+}
+function connect(fresh) {
+  clearTimeout(retryT);
+  if (fresh || !peer || peer.destroyed) {
+    if (peer) { try { peer.destroy(); } catch (e) {} }
+    conn = null;
+    if (!window.Peer) { status('off', 'โหลดตัวเชื่อมต่อไม่ได้ — มีเน็ตไหม?'); retryT = setTimeout(() => location.reload(), 5000); return; }
+    status('wait', 'กำลังเชื่อมต่อ…');
+    peer = new Peer({ debug: 0 });
+    peer.on('open', () => { status('wait', 'รอ iPad… แตะบุ๊กมาร์ก "รีโมท" บนเว็บมังฮวา'); tryConnect(); });
+    peer.on('disconnected', () => { setTimeout(() => { try { peer.reconnect(); } catch (e) { connect(true); } }, 1500); });
+    peer.on('error', e => {
+      if (e.type === 'peer-unavailable') { status('wait', 'รอ iPad… แตะบุ๊กมาร์ก "รีโมท" บนเว็บมังฮวา'); conn = null; retryT = setTimeout(tryConnect, 2500); return; }
+      status('off', 'เชื่อมไม่ได้ (' + e.type + ') กำลังลองใหม่…');
+      retryT = setTimeout(() => connect(true), 4000);
+    });
+  } else tryConnect();
+}
+connect(true);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  if (!peer || peer.destroyed || peer.disconnected) connect(true); else if (!isOpen()) tryConnect();
+});
+
+const flash = txt => { const f = $('flash'); f.textContent = txt; f.style.transition = 'none'; f.style.opacity = 1; setTimeout(() => { f.style.transition = ''; f.style.opacity = 0; }, 350); };
+
+// ---- vertical drag with inertia (sends pixels; positive = page moves down) ----
+let pending = 0, vel = 0, touching = false;
+const pump = () => {
+  if (!touching && Math.abs(vel) > 0.02) { pending += vel * 16; vel *= 0.94; } else if (!touching) vel = 0;
+  if (Math.abs(pending) >= 1) {
+    const d = Math.round(pending);
+    if (send({ a: 'scroll', d })) pending -= d; else pending = 0;   // not connected: drop it
+  }
+  requestAnimationFrame(pump);
+};
+requestAnimationFrame(pump);
+
+// ---- gesture: axis lock decides scroll vs chapter swipe; triple tap = settings ----
+const LOCK = 12, SWIPE = 50, TAP_GAP = 450;
+let x0, y0, t0, lastY, lastT, axis, lastChap = 0, taps = 0, lastTap = 0;
+const pad = $('pad');
+pad.addEventListener('touchstart', e => {
+  e.preventDefault(); if (e.touches.length > 1) return;
+  touching = true; vel = 0; axis = null; pad.classList.add('touch');
+  x0 = e.touches[0].clientX; y0 = lastY = e.touches[0].clientY; t0 = lastT = performance.now();
+}, { passive: false });
+pad.addEventListener('touchmove', e => {
+  e.preventDefault();
+  const x = e.touches[0].clientX, y = e.touches[0].clientY, t = performance.now();
+  if (axis === null) {
+    const dx = Math.abs(x - x0), dy = Math.abs(y - y0);
+    if (dx < LOCK && dy < LOCK) return;
+    axis = dx > dy * 1.3 ? 'h' : 'v';
+    lastY = y; lastT = t;
+  }
+  if (axis === 'v') {
+    const d = (lastY - y) * S.sens * (S.invert ? -1 : 1);   // finger up -> page down
+    pending += d;
+    vel = vel * 0.6 + (d / Math.max(1, t - lastT)) * 0.4;
+    lastY = y; lastT = t;
+  }
+}, { passive: false });
+const end = e => {
+  pad.classList.remove('touch');
+  touching = false;
+  if (axis === null && e.type === 'touchend') {          // a tap (no movement)
+    const now = performance.now();
+    if (now - t0 < 350) {
+      taps = (now - lastTap < TAP_GAP) ? taps + 1 : 1; lastTap = now;
+      if (taps >= 3) { taps = 0; $('dlg').showModal(); }
+    } else taps = 0;
+    return;
+  }
+  taps = 0;
+  if (axis === 'v') { if (performance.now() - lastT > 80) vel = 0; return; }   // finger stopped before lifting
+  if (axis === 'h' && e.changedTouches && e.changedTouches[0]) {
+    const dx = e.changedTouches[0].clientX - x0, now = performance.now();
+    if (Math.abs(dx) >= SWIPE && now - lastChap > 1200) {
+      lastChap = now;
+      const dir = dx < 0 ? 'next' : 'prev';           // swipe left = next chapter
+      if (send({ a: 'chap', dir, mode: S.mode })) flash(dir === 'next' ? 'ตอนต่อไป ▶' : '◀ ตอนก่อน');
+      else flash('ยังไม่ได้เชื่อม iPad');
+    }
+  }
+};
+pad.addEventListener('touchend', end); pad.addEventListener('touchcancel', end);
+pad.addEventListener('wheel', e => { e.preventDefault(); pending += e.deltaY; }, { passive: false }); // for testing on a computer
+}
+</script>
+</body>
+</html>

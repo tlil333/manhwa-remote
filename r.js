@@ -1,0 +1,236 @@
+// Runs on the manhwa page on the iPad (loaded by the "รีโมท" bookmarklet, which sets window.__MR_K).
+// The iPhone connects straight to this page over WebRTC (PeerJS); the PeerJS server is only used to find each other.
+(function () {
+var K = window.__MR_K;
+if (window.__mr) { window.__mr.show(); return; }
+var mr = window.__mr = {};
+var Z = 2147483647;
+var PEERJS = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.5/dist/peerjs.min.js';
+// the browser refuses to run PeerJS unless it is byte-for-byte this exact reviewed file
+var PEERJS_SRI = 'sha384-x0YgkOr/3UOZP2CRDxGW9e0Q+2Qjyr3uJrm4xU32Y7ZCNAo7Cc7bjhrZMi/dwczu';
+
+// ---------- little badge + toast ----------
+var badge = document.createElement('div');
+badge.setAttribute('style', 'position:fixed;left:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:' + Z + ';' +
+  'font:600 14px/1.3 -apple-system,system-ui,sans-serif;color:#fff;background:rgba(17,19,23,.88);padding:8px 12px;' +
+  'border-radius:999px;box-shadow:0 2px 10px rgba(0,0,0,.35);transition:opacity .4s;max-width:80vw;cursor:pointer');
+var toastEl = document.createElement('div');
+toastEl.setAttribute('style', 'position:fixed;left:50%;top:40%;transform:translate(-50%,-50%);z-index:' + Z + ';' +
+  'font:700 22px/1.3 -apple-system,system-ui,sans-serif;color:#fff;background:rgba(17,19,23,.9);padding:14px 22px;' +
+  'border-radius:16px;opacity:0;transition:opacity .4s;pointer-events:none;text-align:center;max-width:80vw');
+var dimTimer = 0;
+document.body.appendChild(badge); document.body.appendChild(toastEl);
+function setBadge(txt, keep) {
+  badge.textContent = txt; badge.style.opacity = '1';
+  clearTimeout(dimTimer);
+  if (!keep) dimTimer = setTimeout(function () { badge.style.opacity = '0.25'; }, 2500);
+}
+function toast(txt, ms) {
+  toastEl.textContent = txt; toastEl.style.opacity = '1';
+  clearTimeout(toastEl._t); toastEl._t = setTimeout(function () { toastEl.style.opacity = '0'; }, ms || 1200);
+}
+badge.addEventListener('click', function () { badge.style.opacity = badge.style.opacity === '1' ? '0.25' : '1'; });
+mr.show = function () { setBadge(badge.textContent); };
+if (!K) { setBadge('รีโมท: bookmarklet ไม่มีรหัสคู่ — คัดลอกโค้ดใหม่จากหน้ารีโมทบน iPhone', true); return; }
+setBadge('รีโมท: กำลังเริ่ม…', true);
+
+// ---------- current page: the top page, or the chapter frame ----------
+var frame = null;
+function win() {
+  if (frame) { try { if (frame.contentDocument && frame.contentDocument.body) return frame.contentWindow; } catch (e) {} }
+  return window;
+}
+function doc() { return win().document; }
+
+// ---------- which element scrolls? ----------
+var target = null, targetDoc = null;
+function findScroller() {
+  var w = win(), d = w.document, se = d.scrollingElement || d.documentElement;
+  if (se.scrollHeight > w.innerHeight + 50) return se;
+  var best = se, bestH = 0, all = d.querySelectorAll('body *');
+  for (var i = 0; i < all.length; i++) {
+    var el = all[i];
+    if (el.scrollHeight <= el.clientHeight + 50 || el.clientHeight < w.innerHeight * 0.4) continue;
+    var oy = w.getComputedStyle(el).overflowY;
+    if ((oy === 'auto' || oy === 'scroll') && el.clientHeight > bestH) { best = el; bestH = el.clientHeight; }
+  }
+  return best;
+}
+function tgt() {
+  var d = doc();
+  if (!target || targetDoc !== d || !d.contains(target)) {
+    target = findScroller(); targetDoc = d;
+    // sites with "scroll-behavior: smooth" restart their animation on every tiny step and barely move
+    try { target.style.setProperty('scroll-behavior', 'auto', 'important'); d.documentElement.style.setProperty('scroll-behavior', 'auto', 'important'); } catch (e) {}
+  }
+  return target;
+}
+
+// ---------- smooth motion loop ----------
+var pending = 0, acc = 0, last = performance.now();
+function tick(now) {
+  requestAnimationFrame(tick);   // schedule first, so a page mid-load can never stop the loop
+  var dt = Math.min(64, now - last); last = now;
+  try { step(dt); } catch (e) { target = null; }
+}
+function step() {
+  if (!pending) return;
+  var s = Math.abs(pending) < 2 ? pending : pending * 0.35; pending -= s;
+  acc += s;
+  var whole = acc < 0 ? Math.ceil(acc) : Math.floor(acc);
+  if (whole) { acc -= whole; try { tgt().scrollTop += whole; } catch (e) { target = null; } }
+}
+requestAnimationFrame(tick);
+
+// ---------- next / previous chapter ----------
+var NEXT = /(next|ถัดไป|ต่อไป|ตอนต่อ|下一|다음|›|»|→|>>)/i;
+var PREV = /(prev|previous|ก่อนหน้า|ย้อนกลับ|ตอนก่อน|上一|이전|‹|«|←|<<)/i;
+var CHAP = /(chapter|chap|ch[-_.]?\d|ep(isode)?[-_.]?\d|ตอน)/i;
+function findTarget(dir) {
+  var w = win(), d = w.document, here = w.location.href.split('#')[0];
+  var sameUrl = function (u) { return u.split('#')[0] === here; };
+  var re = dir === 'next' ? NEXT : PREV, other = dir === 'next' ? PREV : NEXT;
+  var rel = d.querySelector(dir === 'next' ? 'a[rel~="next"][href],link[rel~="next"][href]' : 'a[rel~="prev"][href],link[rel~="prev"][href]');
+  if (rel && !sameUrl(rel.href)) return { url: rel.href };
+  var els = d.querySelectorAll('a[href],button,[role="button"]'), best = null, bestScore = 0;
+  for (var i = 0; i < els.length; i++) {
+    var el = els[i], href = el.href || '';
+    if (el.tagName === 'A' && (!href || /^javascript:/i.test(href) || sameUrl(href))) continue;
+    var text = (el.textContent || '').trim().slice(0, 40) + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.title || '');
+    var cls = (el.className && el.className.baseVal !== undefined ? el.className.baseVal : el.className || '') + ' ' + (el.id || '');
+    var score = 0;
+    if (re.test(text)) score += 4;
+    if (re.test(cls)) score += 3;
+    if (other.test(text) || other.test(cls)) score -= 5;
+    if (score <= 0) continue;
+    if (CHAP.test(href + ' ' + text)) score += 1;
+    var r = el.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) score -= 2;
+    if (score > bestScore) { bestScore = score; best = el; }
+  }
+  if (best && bestScore >= 3) return best.tagName === 'A' && best.href ? { url: best.href } : { click: best };
+  // last resort: bump the chapter number in the address, e.g. chapter-12 -> chapter-13
+  var loc = w.location, rx = /^(.*?(?:chapter|chap|ch|episode|ep|ตอนที่|ตอน)[-_\/.]?)(\d+)(.*)$/i;
+  var m = loc.pathname.match(rx) || decodeURIComponent(loc.pathname).match(rx);
+  if (m) {
+    var n = parseInt(m[2], 10) + (dir === 'next' ? 1 : -1);
+    if (n >= 0) {
+      var num = String(n); while (num.length < m[2].length) num = '0' + num;
+      return { url: loc.origin + m[1] + num + m[3] + loc.search };
+    }
+  }
+  return null;
+}
+
+// Open a chapter in a full-screen frame. Falls back to a normal page load if the site refuses frames.
+var poll = 0, shownDoc = null;
+function frameDoc() { try { var d = frame.contentDocument; return d && d.URL !== 'about:blank' ? d : null; } catch (e) { return null; } }
+function giveUp(url) {
+  clearInterval(poll);
+  toast('เว็บนี้ไม่ให้โหลดในหน้าเดิม — โหลดใหม่ทั้งหน้า (กด bookmarklet อีกครั้ง)', 3000);
+  setTimeout(function () { location.href = url; }, 800);
+}
+function ready(d) {   // the new chapter's page is parsed (images keep loading on their own)
+  clearInterval(poll);
+  if (d === shownDoc) return;
+  shownDoc = d; target = null;
+  try { history.replaceState(null, '', d.URL); } catch (e) {}
+  document.title = d.title;
+  toast(d.title.slice(0, 60) || 'ตอนใหม่');
+  sendTitle();
+}
+function openInFrame(url) {
+  if (new URL(url, location.href).origin !== location.origin) { location.href = url; return; }
+  pending = 0; target = null;
+  toast('กำลังโหลดตอน…', 2500);
+  if (!frame) {
+    frame = document.createElement('iframe');
+    frame.setAttribute('style', 'position:fixed;inset:0;width:100%;height:100%;border:0;margin:0;padding:0;background:#fff;z-index:' + (Z - 1));
+    frame.addEventListener('load', function () {   // also fires when you tap links inside the frame
+      var d = null;
+      try { d = frame.contentDocument; } catch (e) {}
+      if (!d) return giveUp(frame.src);            // the site refused to be framed (error page is cross-origin)
+      if (d.URL === 'about:blank' || !d.body) return; // the empty frame before the chapter arrives
+      ready(d);
+    });
+    document.documentElement.style.overflow = 'hidden';
+    document.body.appendChild(frame);
+  }
+  var old = frameDoc(), started = Date.now();
+  frame.src = url;
+  clearInterval(poll);
+  poll = setInterval(function () {
+    var d = frameDoc();
+    if (d && d !== old && d.readyState !== 'loading') ready(d);
+    else if (Date.now() - started > 30000) giveUp(url);   // nothing usable after 30 s
+  }, 250);
+}
+
+function goChapter(dir, mode) {
+  var t = findTarget(dir);
+  if (!t) { toast('หาปุ่ม' + (dir === 'next' ? 'ตอนถัดไป' : 'ตอนก่อน') + 'ไม่เจอ'); return; }
+  if (t.click) {
+    t.click.click(); toast(dir === 'next' ? 'ตอนถัดไป ▶' : '◀ ตอนก่อน');
+    setTimeout(function () { target = null; sendTitle(); }, 1500); return;
+  }
+  if (mode === 'full') { location.href = t.url; return; }
+  openInFrame(t.url);
+}
+
+// The only things a connected phone can make this page do: scroll by a number of pixels, or go to the
+// next/previous chapter found on the site itself. Nothing from the message is ever run, opened or inserted as HTML.
+function onMessage(m) {
+  if (!m || typeof m !== 'object') return;
+  if (m.a === 'scroll') { var d = +m.d; if (isFinite(d)) pending = Math.max(-20000, Math.min(20000, pending + Math.max(-5000, Math.min(5000, d)))); }
+  else if (m.a === 'chap') goChapter(m.dir === 'prev' ? 'prev' : 'next', m.mode === 'full' ? 'full' : 'inplace');
+}
+
+// ---------- connection (PeerJS) ----------
+var peer = null, conns = [], retryT = 0;
+function sendTitle() {
+  for (var i = 0; i < conns.length; i++) { try { if (conns[i].open) conns[i].send({ a: 'title', title: String(doc().title).slice(0, 200) }); } catch (e) {} }
+}
+function status() {
+  var n = 0; for (var i = 0; i < conns.length; i++) if (conns[i].open) n++;
+  if (n) setBadge('รีโมท: เชื่อม iPhone แล้ว ✓');
+  else setBadge('รีโมท: รอ iPhone… (เปิดหน้ารีโมทบน iPhone)', true);
+}
+function start() {
+  clearTimeout(retryT);
+  if (peer) { try { peer.destroy(); } catch (e) {} }
+  peer = new window.Peer('mrw-' + K + '-pad', { debug: 0 });
+  peer.on('open', status);
+  peer.on('connection', function (c) {
+    conns.push(c);
+    c.on('open', function () { status(); sendTitle(); });
+    c.on('data', onMessage);
+    var gone = function () { conns = conns.filter(function (x) { return x !== c; }); status(); };
+    c.on('close', gone); c.on('error', gone);
+  });
+  peer.on('disconnected', function () {   // lost the PeerJS server; open links keep working
+    retryT = setTimeout(function () { try { peer.reconnect(); } catch (e) { start(); } }, 1500);
+  });
+  peer.on('error', function (e) {
+    var t = e && e.type;
+    if (t === 'unavailable-id') setBadge('รีโมท: รหัสนี้ยังค้างอยู่ รอสักครู่…', true);       // old tab still holding it
+    else if (t === 'browser-incompatible') { setBadge('รีโมท: เบราว์เซอร์นี้ไม่รองรับ', true); return; }
+    else setBadge('รีโมท: เชื่อมไม่ได้ (' + t + ') กำลังลองใหม่…', true);
+    if (t === 'unavailable-id' || t === 'network' || t === 'server-error' || t === 'socket-error' || t === 'socket-closed') {
+      clearTimeout(retryT); retryT = setTimeout(start, 3000);
+    }
+  });
+}
+window.addEventListener('pagehide', function () { try { peer && peer.destroy(); } catch (e) {} });
+document.addEventListener('visibilitychange', function () {
+  if (!document.hidden && peer && (peer.destroyed || peer.disconnected)) start();
+});
+
+if (window.Peer) start();
+else {
+  var s = document.createElement('script');
+  s.src = PEERJS; s.integrity = PEERJS_SRI; s.crossOrigin = 'anonymous';
+  s.onload = start;
+  s.onerror = function () { setBadge('รีโมท: โหลดไม่ได้ — เว็บนี้อาจบล็อกสคริปต์จากที่อื่น หรือไม่มีเน็ต', true); };
+  document.head.appendChild(s);
+}
+})();
