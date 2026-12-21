@@ -425,6 +425,48 @@ function showChapters(seriesUrl, page) {
     return true;   // keep the frame until done
   });
 }
+// comix: the titles this iPad's account follows (all folders), read from the site's own "Followed Titles" page
+function followCards(d) {
+  var as = d.querySelectorAll('main a.card[href^="/title/"]'), keep = [];
+  for (var i = 0; i < as.length; i++) if (as[i].querySelector('.card__title')) keep.push(as[i]);
+  return collect(keep, d.URL, function (a) {
+    var t = txt(a.querySelector('.card__title')), ch = a.querySelector('.card__ch');
+    return ch ? t + ' · อ่านถึง ' + txt(ch) : t;
+  });
+}
+function showFollowed() {
+  var id = ++req;
+  if (siteKind() !== 'comix') { reply({ a: 'err', msg: 'รายการที่ติดตามใช้ได้กับ comix — เปิดหน้า comix บน iPad ก่อน' }); return; }
+  var url = location.origin + '/user?tab=titles';
+  var done = function (rows, err) {
+    if (id !== req) return;
+    if (!rows.length) { reply({ a: 'err', msg: err ? 'โหลดรายการที่ติดตามไม่ได้ — ล็อกอิน comix บน iPad แล้วหรือยัง?' : 'ยังไม่มีเรื่องที่ติดตาม' }); return; }
+    lists.series = rows.map(function (x) { return SITES.comix.seriesOf(null, x.u) || x.u; });
+    reply({ a: 'list', kind: 'series', title: '📚 ที่ติดตาม (' + rows.length + ')', items: rows.map(function (x) { return x.t; }) });
+  };
+  loadLive(url, function (d) { return followCards(d).length || /titles? in your library/i.test(txt(d.querySelector('main') || d.body)); }, 12000, function (err, d, f, fin) {
+    if (err || !d) { done([], err || 'x'); return; }
+    var rows = [], n = 0, seen = {};
+    var add = function (dd) { var r = followCards(dd); for (var i = 0; i < r.length; i++) if (!seen[r[i].u]) { seen[r[i].u] = 1; rows.push(r[i]); } };
+    var step = function () {   // more than one page of titles: press the site's own "Next page"
+      var dd = null; try { dd = f.contentDocument; } catch (e) {}
+      if (id !== req || !dd) { fin(); return; }
+      add(dd);
+      var btn = SITES.comix.nextBtn(dd);
+      if (!btn || btn.disabled || ++n >= 10) { done(rows); fin(); return; }
+      var first = (dd.querySelector('main a.card[href^="/title/"]') || {}).href, t0 = Date.now();
+      btn.click();
+      var iv = setInterval(function () {
+        var d2 = null; try { d2 = f.contentDocument; } catch (e) {}
+        var h2 = d2 && (d2.querySelector('main a.card[href^="/title/"]') || {}).href;
+        if (h2 && h2 !== first) { clearInterval(iv); setTimeout(step, 400); }
+        else if (Date.now() - t0 > 8000 || id !== req) { clearInterval(iv); done(rows); fin(); }
+      }, 250);
+    };
+    step();
+    return true;
+  });
+}
 function showCurrent() {
   var k = siteKind(), S = SITES[k];
   var s = S && S.seriesOf(doc(), win().location.href);
@@ -444,6 +486,7 @@ function onMessage(m) {
   else if (m.a === 'pan') { var dx = +m.dx; if (isFinite(dx)) pendingX = Math.max(-20000, Math.min(20000, pendingX + Math.max(-5000, Math.min(5000, dx)))); }
   else if (m.a === 'search') { var q = clean(m.q).slice(0, 100); if (q) doSearch(q); }
   else if (m.a === 'list') showCurrent();
+  else if (m.a === 'follow') showFollowed();
   else if (m.a === 'page') { var p = Math.floor(+m.p); if (p >= 1 && p <= 999 && lists.seriesUrl) showChapters(lists.seriesUrl, p); }
   else if (m.a === 'pick') {
     var i = Math.floor(+m.i), arr = m.kind === 'series' ? lists.series : lists.chapters;

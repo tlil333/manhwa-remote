@@ -88,7 +88,7 @@ dialog#br[open]{display:flex}
 <!-- settings -->
 <dialog id="dlg">
   <h2>ตั้งค่า</h2>
-  <div class="row2"><button class="pri" id="goSearch">🔍 ค้นหาเรื่อง</button><button class="pri" id="goChapters">📖 เลือกตอน</button></div>
+  <div class="row2"><button class="pri" id="goSearch">🔍 ค้นหาเรื่อง</button><button class="pri" id="goChapters">📖 เลือกตอน</button><button class="pri" id="goFollow" style="grid-column:1/-1">📚 ที่ติดตาม (comix)</button></div>
   <label>เปลี่ยนตอนแบบ
     <select id="mode">
       <option value="inplace">โหลดในหน้าเดิม (ไม่ต้องกด bookmarklet ใหม่)</option>
@@ -126,7 +126,7 @@ const newK = () => { const a = 'abcdefghjkmnpqrstuvwxyz23456789', r = crypto.get
 let K = cleanK(new URLSearchParams(location.search).get('k')) || cleanK(store('k')) || newK();
 // The iPad only runs r.js if it is byte-for-byte the reviewed version (hash below). If anyone changed the file
 // on GitHub, the browser would refuse to run it. Changing r.js means updating this hash and re-copying the bookmarklet.
-const R_SRI = 'sha384-togUOHZTvMNHLr2ZGrf2F7lo3YsKfP/fqn2ajXRLy96TWknV7BsUilQ0IC1l8/aG';
+const R_SRI = 'sha384-STAnxsbAnx5Lr34s6t9Us59+xUESiPtv9DKT1BWUYh8Rfn8Ib7G+S7+M6UZJVVSx';
 // a different address per version, so the iPad never reuses an older cached copy (which the hash would reject)
 const R_VER = R_SRI.slice(7, 19).replace(/[^A-Za-z0-9]/g, '');
 const bookmarklet = () => `javascript:(function(){window.__MR_K='${K}';var s=document.createElement('script');s.src='${BASE}r.js?v=${R_VER}';s.integrity='${R_SRI}';s.crossOrigin='anonymous';document.body.appendChild(s)})()`;
@@ -366,6 +366,9 @@ function openBrowse(kind) {
     if (seriesList) { render('series', seriesList.title, seriesList.items, -1); brMsg('พิมพ์ชื่อเรื่องแล้วกดค้นหา'); }
     else { render('search', 'ค้นหาเรื่อง', [], -1); brMsg('ค้นในเว็บที่เปิดอยู่บน iPad'); }
     setTimeout(() => $('brQ').focus(), 50);
+  } else if (kind === 'follow') {
+    seriesList = null; render('search', '📚 ที่ติดตาม', [], -1);
+    if (send({ a: 'follow' })) busy('กำลังโหลดเรื่องที่ติดตาม…'); else brMsg('ยังไม่ได้เชื่อม iPad');
   } else {
     render('chapters', 'เลือกตอน', [], -1);
     if (send({ a: 'list' })) busy('กำลังโหลดรายชื่อตอนของเรื่องที่เปิดอยู่…'); else brMsg('ยังไม่ได้เชื่อม iPad');
@@ -373,6 +376,7 @@ function openBrowse(kind) {
 }
 $('goSearch').addEventListener('click', () => openBrowse('search'));
 $('goChapters').addEventListener('click', () => openBrowse('chapters'));
+$('goFollow').addEventListener('click', () => openBrowse('follow'));
 $('brClose').addEventListener('click', () => br.close());
 $('brBack').addEventListener('click', () => { if (seriesList) { render('series', seriesList.title, seriesList.items, -1); brMsg(''); } });
 $('brForm').addEventListener('submit', e => {
